@@ -1,40 +1,92 @@
 ---
-title: Homework 1 -- Your Title Here
-author: John Doe
+title: HW4 -- Ukrainian School Math with Small LLMs
+author: Ярина Печененко
 course: Artificial Intelligence · UCU
-date: 2026-10-12
+date: 2026-12-13
 ---
-
-## Introduction
-
-Write your report here using regular **Markdown**. This text is an example — replace it.
-
-## Method
-
-Inline math works with single dollars: $f(x) = \sigma(Wx + b)$. Display math uses double dollars:
-
-$$
-\mathcal{L}(\theta) = -\frac{1}{N}\sum_{i=1}^{N} y_i \log \hat{y}_i
-$$
-
-Code blocks are highlighted:
-
-```python
-def accuracy(y_true, y_pred):
-    return (y_true == y_pred).mean()
-```
-
-## Results
-
-| Model    | Accuracy | F1   |
-|----------|----------|------|
-| Baseline | 0.71     | 0.68 |
-| Ours     | 0.84     | 0.82 |
-
-Images go into the `images/` folder:
-
-<!-- ![Training loss](images/loss.png) -->
-
-## Conclusion
-
-> Summarize your findings here.
+ 
+Kaggle: YaraPechenenko · Код: [github.com/PechenenkoYara/HW4_AI](https://github.com/PechenenkoYara/HW4_AI) · Модель: [YaraPechenenko/mamaylm-4b-uk-math-lora](https://huggingface.co/YaraPechenenko/mamaylm-4b-uk-math-lora)
+ 
+**Результат:** точність на валідації зросла з 84.3% (CoT) до 94.1%. Public LB: 0.806 (CoT), 0.916 (без навчання), 0.93445 (з LoRA).
+ 
+## Сетап
+ 
+- Валідація: 306 задач (20% train, стратифікація за `skill`, seed 42), фіксований список `splits/val_ids.csv`. Усі порівняння зроблені на цьому спліті. Похибка близько 2 пунктів.
+- Інференс: Kaggle, дві GPU T4, fp32 (fp16 дає порожні відповіді), greedy, батч 16.
+- Формат відповіді: якщо в умові немає десяткових дробів, відповідь ціла або a/b, інакше десятковий дріб (правило виконується для всіх 1526 рядків train).
+ 
+## Інференс і промптинг
+ 
+| Точність на валідації, % | Zero-shot | CoT | PoT | Вибір за навичкою (LOO) |
+|---|---|---|---|---|
+| Gemma-3-4B | 67.6 | 77.8 | 80.4 | 88.9 |
+| MamayLM-4B | 69.0 | 84.3 | 82.7 | 92.8 |
+| MamayLM-4B + LoRA | - | 83.3 | 89.2 | 94.4 |
+ 
+- PoT: модель пише Python, код виконується в окремому процесі (тайм-аут 5 с). Код падає у 5.9% задач.
+- Помилки CoT: арифметика (наприклад, 655 - 249 модель рахує як -5; ділення, НСД, НСК). Помилки PoT: розуміння умови (округлення, обʼєм, відсотки). Точність по навичках наведена в додатку.
+- Принаймні одна стратегія правильна у 98% задач, тому для кожної навички вибрано кращу на валідації (10 навичок PoT, 19 CoT); якщо код упав, береться відповідь CoT.
+- Оцінка вибору: leave-one-out (92.8%; in-sample 95.1%).
+ 
+## Fine-tuning
+ 
+- Дані: self-distillation. MamayLM розвʼязала 1220 задач train без валідації (CoT 80.2%, PoT 82.3%); залишено розвʼязки з відповіддю = `answer`: 1970 прикладів (966 CoT, 1004 PoT) з 1161 задачі.
+- Метод: LoRA SFT, MamayLM-Gemma-3-4B-IT, Unsloth, база 4-bit. r 16, alpha 16, dropout 0, усі attention/MLP-проєкції (близько 30 млн параметрів), lr 2e-4, AdamW 8-bit, батч 8, 1 епоха (246 кроків), loss лише на відповіді, 16 хв на T4.
+- Результат: PoT зріс з 82.7 до 89.2, CoT змінився з 84.3 до 83.3 (у межах шуму). Вибір за навичкою зріс з 92.8 до 94.4.
+- Фінальна модель: базовий CoT + LoRA-PoT для 12 навичок (94.1% LOO).
+ 
+## Висновки
+ 
+- Спрацювало: CoT замість zero-shot (+15), вибір стратегії за навичкою (+8.5 val, +11 LB, найбільший приріст), LoRA для PoT (+6.5), MamayLM замість Gemma (+6.5 у CoT).
+- Не спрацювало: fp16; батч 32 у fp32 (OOM); пошук числа в тексті PoT як запасний варіант (брав числа з умови); LoRA для CoT.
+ 
+## Фінальні сабміти
+ 
+1. `submission.csv` з `notebooks/hw4_lora_submit.ipynb`: базовий CoT + LoRA-PoT, public 0.93445.
+2. `submission.csv` з `notebooks/hw4_infer_mamay_cot_pot.ipynb`: MamayLM, вибір CoT/PoT за навичкою, public 0.91573.
+ 
+## Як запустити
+ 
+Kaggle, дві GPU T4, Internet on, дані змагання підключені. Ліцензія Gemma прийнята на Hugging Face; Kaggle Secrets: `HF_TOKEN` (читання), `HF_WRITE_TOKEN` (публікація адаптера). Декодування greedy, seed 42.
+ 
+1. `hw4_infer_mamay_cot_pot.ipynb`, `hw4_infer_gemma_cot_pot.ipynb`: CoT/PoT на валідації й тесті, вибір стратегії за навичкою, сабміт.
+2. `hw4_gen_trainpart.ipynb`: генерація розвʼязків на train без валідації.
+3. `hw4_finetune.ipynb`: фільтрація, LoRA SFT, публікація на HF (вхід: output кроку 2).
+4. `hw4_lora_submit.ipynb`: LoRA-PoT, вибір стратегії, фінальний `submission.csv` (вхід: output кроків 1 і 3).
+ 
+Код стратегій, нормалізації відповідей і вибору знаходиться в пакеті `hw4math/`.
+ 
+## Додаток: точність по навичках на валідації, %
+ 
+| skill | n | Gemma zero-shot | Gemma CoT | Gemma PoT | MamayLM CoT | MamayLM PoT |
+|---|---|---|---|---|---|---|
+| AVG | 12 | 0 | 100 | 100 | 100 | 100 |
+| D-ADD | 11 | 100 | 73 | 82 | 64 | 91 |
+| D-MUL10 | 12 | 100 | 75 | 33 | 100 | 58 |
+| D-SUB | 12 | 58 | 42 | 67 | 83 | 100 |
+| EQ-ADD-SUB | 12 | 100 | 75 | 92 | 100 | 83 |
+| EQ-MUL | 11 | 82 | 100 | 18 | 91 | 91 |
+| F-MIXED | 7 | 29 | 57 | 43 | 71 | 71 |
+| F-REDUCE | 11 | 9 | 36 | 73 | 55 | 64 |
+| G-AREA | 3 | 100 | 100 | 33 | 100 | 0 |
+| G-PERIM | 3 | 33 | 100 | 0 | 100 | 100 |
+| G-VOL | 9 | 89 | 100 | 67 | 100 | 44 |
+| MOTION | 12 | 92 | 100 | 100 | 100 | 100 |
+| N-ADD-MULTI | 12 | 92 | 58 | 100 | 75 | 100 |
+| N-DIV-MULTI | 12 | 100 | 42 | 92 | 33 | 100 |
+| N-DIVREM | 12 | 75 | 8 | 92 | 83 | 42 |
+| N-DIVTEST | 12 | 25 | 75 | 100 | 92 | 100 |
+| N-GCD | 10 | 80 | 100 | 100 | 70 | 100 |
+| N-LCM | 9 | 67 | 89 | 100 | 67 | 100 |
+| N-MUL-MULTI | 12 | 75 | 83 | 58 | 100 | 100 |
+| N-ORDER | 12 | 17 | 100 | 75 | 100 | 42 |
+| N-POWER | 8 | 38 | 100 | 100 | 100 | 100 |
+| N-ROUND | 12 | 75 | 58 | 58 | 75 | 42 |
+| N-SUB-MULTI | 12 | 100 | 67 | 100 | 33 | 100 |
+| P-PCT | 12 | 83 | 75 | 75 | 83 | 42 |
+| U-LEN | 11 | 91 | 100 | 100 | 100 | 100 |
+| U-MASS | 11 | 55 | 100 | 73 | 100 | 91 |
+| U-TIME | 10 | 60 | 100 | 100 | 100 | 100 |
+| WORD-1 | 12 | 100 | 92 | 100 | 92 | 100 |
+| WORD-2 | 12 | 17 | 100 | 100 | 100 | 92 |
+ 
